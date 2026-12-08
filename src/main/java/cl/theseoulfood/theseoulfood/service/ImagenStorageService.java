@@ -27,10 +27,13 @@ public class ImagenStorageService {
     private static final Set<String> FORMATOS = Set.of("image/jpeg", "image/png", "image/webp");
 
     private final String apiKey;
-    private final RestClient http = RestClient.create("https://api.imgbb.com");
+    private final RestClient http;
 
-    public ImagenStorageService(@Value("${imgbb.api-key}") String apiKey) {
-        this.apiKey = apiKey;
+    public ImagenStorageService(@Value("${imgbb.api-key:}") String apiKey) {
+        this.apiKey = apiKey != null ? apiKey.trim() : "";
+        this.http = RestClient.builder()
+            .baseUrl("https://api.imgbb.com")
+            .build();
     }
 
     @SuppressWarnings("unchecked")
@@ -42,8 +45,8 @@ public class ImagenStorageService {
             throw new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
                 "Formato no permitido. Usa JPG, PNG o WEBP");
         }
-        if (apiKey == null || apiKey.isBlank()) {
-            log.error("Falta configurar la variable de entorno IMGBB_API_KEY");
+        if (apiKey.isBlank()) {
+            log.error("Falta configurar la variable de entorno IMGBB_API_KEY o la propiedad imgbb.api-key");
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                 "El servidor no tiene configurada la API key de ImgBB");
         }
@@ -59,14 +62,21 @@ public class ImagenStorageService {
                 .retrieve()
                 .body(Map.class);
 
-            Map<String, Object> data = (Map<String, Object>) resp.get("data");
-            return (String) data.get("url");
+            if (resp == null || !(resp.get("data") instanceof Map<?, ?> data)) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "Respuesta inválida de ImgBB al subir la imagen");
+            }
+            Object url = data.get("url");
+            if (!(url instanceof String urlStr) || urlStr.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "ImgBB no devolvió una URL de imagen válida");
+            }
+            return urlStr;
         } catch (RestClientResponseException e) {
-            // ImgBB respondió con error: key inválida, imagen rechazada, límite, etc.
             log.error("ImgBB respondió {}: {}", e.getStatusCode(), e.getResponseBodyAsString());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                 "ImgBB rechazó la subida (" + e.getStatusCode().value() + "). Revisa la API key del servidor");
-        } catch (IOException | RestClientException | NullPointerException | ClassCastException e) {
+        } catch (IOException | RestClientException | ClassCastException e) {
             log.error("No se pudo subir la imagen a ImgBB", e);
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                 "No se pudo subir la imagen a ImgBB");
